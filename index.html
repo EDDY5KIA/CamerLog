@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>复古迪士尼拍立得</title>
+    <style>
+        /* --- 全局设置 --- */
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f0f0f0;
+            transition: background 0.5s;
+            user-select: none; /* 防止拖拽时选中文字 */
+        }
+
+        /* --- 背景墙 --- */
+        #photo-wall {
+            width: 100%;
+            height: 100%;
+            position: relative;
+            z-index: 1;
+        }
+
+        /* --- 控制面板 (背景切换) --- */
+        .controls {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            z-index: 100;
+            background: rgba(255, 255, 255, 0.8);
+            padding: 10px;
+            border-radius: 20px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+            display: flex;
+            gap: 10px;
+        }
+
+        .bg-btn {
+            border: none;
+            padding: 8px 15px;
+            border-radius: 15px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: transform 0.2s;
+        }
+        .bg-btn:hover { transform: scale(1.1); }
+
+        /* --- 相机整体容器 --- */
+        .camera-container {
+            position: fixed;
+            bottom: 20px;
+            left: 20px;
+            width: 260px;
+            height: 240px;
+            z-index: 50; /* 保证相机在照片之上，直到照片被拖走 */
+        }
+
+        /* --- 相机机身 --- */
+        .camera-body {
+            width: 100%;
+            height: 100%;
+            background: linear-gradient(to bottom, #e0e0e0, #cccccc);
+            border-radius: 30px;
+            border: 4px solid #444;
+            box-shadow: 5px 5px 15px rgba(0,0,0,0.3), inset 0 0 20px rgba(255,255,255,0.5);
+            position: relative;
+            z-index: 10; /* 机身在最前，挡住未吐出的照片 */
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+        }
+
+        /* 彩虹条装饰 (致敬经典拍立得) */
+        .stripe {
+            position: absolute;
+            bottom: 30px;
+            width: 100%;
+            height: 20px;
+            background: linear-gradient(to right, 
+                #ff3b30 20%, 
+                #ff9500 20% 40%, 
+                #ffcc00 40% 60%, 
+                #4cd964 60% 80%, 
+                #5ac8fa 80%);
+            opacity: 0.8;
+        }
+
+        /* 取景器/镜头区域 */
+        .lens-wrapper {
+            width: 120px;
+            height: 120px;
+            background: #222;
+            border-radius: 50%;
+            border: 5px solid #ddd;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            box-shadow: 0 5px 10px rgba(0,0,0,0.5);
+            margin-bottom: 20px;
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* 实时摄像头画面 */
+        video#camera-feed {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            transform: scaleX(-1); /* 镜像翻转 */
+        }
+
+        /* 快门按钮 */
+        .shutter-btn {
+            position: absolute;
+            right: 20px;
+            top: 20px;
+            width: 40px;
+            height: 40px;
+            background-color: #ff3b30;
+            border-radius: 50%;
+            border: 3px solid #fff;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.3);
+            cursor: pointer;
+            transition: transform 0.1s;
+        }
+        .shutter-btn:active { transform: scale(0.9); }
+
+        /* 出纸口 */
+        .slot {
+            position: absolute;
+            top: -5px;
+            width: 180px;
+            height: 10px;
+            background: #111;
+            border-radius: 5px;
+            z-index: 5;
+        }
+
+        /* --- 照片样式 --- */
+        .polaroid {
+            width: 160px;
+            height: 190px; /* 经典比例 */
+            background-color: white;
+            position: absolute;
+            /* 初始位置在相机内部 */
+            bottom: 50px; 
+            left: 50px; /* 相对页面的定位，初始由JS计算 */
+            box-shadow: 0 4px 10px rgba(0,0,0,0.2);
+            padding: 10px 10px 40px 10px; /* 底部留白大 */
+            box-sizing: border-box;
+            transform: rotate(0deg);
+            cursor: grab;
+            z-index: 2; /* 在相机后面，直到吐出 */
+            transition: filter 3s ease-in; /* 显影过渡 */
+        }
+
+        .polaroid:active { cursor: grabbing; }
+
+        .polaroid img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            background-color: #222;
+            filter: blur(15px) grayscale(80%); /* 初始模糊状态 */
+            transition: filter 4s ease; /* 显影动画 */
+        }
+
+        /* 照片完全显影后的状态 */
+        .polaroid.developed img {
+            filter: blur(0px) grayscale(0%);
+        }
+
+        /* 吐照片的动画关键帧 */
+        @keyframes eject {
+            0% { transform: translateY(0); }
+            100% { transform: translateY(-160px); }
+        }
+        
+        /* 装饰性闪光灯 */
+        .flash {
+            position: absolute;
+            left: 20px;
+            top: 20px;
+            width: 30px;
+            height: 20px;
+            background: #eee;
+            border-radius: 4px;
+            border: 2px solid #999;
+        }
+        
+        /* 闪光特效 */
+        .flash-overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: white;
+            opacity: 0;
+            pointer-events: none;
+            z-index: 200;
+            transition: opacity 0.1s;
+        }
+
+    </style>
+</head>
+<body>
+
+    <div class="flash-overlay" id="flash-overlay"></div>
+
+    <div class="controls">
+        <span>背景主题:</span>
+        <button class="bg-btn" style="background:#ffcccc; color:#d32f2f" onclick="changeBg('mickey')">米奇红</button>
+        <button class="bg-btn" style="background:#cceeff; color:#0277bd" onclick="changeBg('frozen')">冰雪蓝</button>
+        <button class="bg-btn" style="background:#e1bee7; color:#7b1fa2" onclick="changeBg('rapunzel')">长发紫</button>
+        <button class="bg-btn" style="background:#fff9c4; color:#fbc02d" onclick="changeBg('pooh')">维尼黄</button>
+    </div>
+
+    <div id="photo-wall">
+        </div>
+
+    <div class="camera-container">
+        <div class="slot"></div> <div class="camera-body">
+            <div class="flash"></div>
+            <div class="shutter-btn" id="shutter" title="点击拍照"></div>
+            
+            <div class="lens-wrapper">
+                <video id="camera-feed" autoplay playsinline></video>
+            </div>
+            
+            <div class="stripe"></div>
+        </div>
+    </div>
+
+    <canvas id="capture-canvas" style="display:none;"></canvas>
+
+    <script>
+        // 1. 初始化摄像头
+        const video = document.getElementById('camera-feed');
+        const canvas = document.getElementById('capture-canvas');
+        const photoWall = document.getElementById('photo-wall');
+        const shutterBtn = document.getElementById('shutter');
+        const flashOverlay = document.getElementById('flash-overlay');
+
+        // 启动摄像头
+        async function initCamera() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                video.srcObject = stream;
+            } catch (err) {
+                console.error("无法访问摄像头:", err);
+                alert("请允许访问摄像头以使用此功能！");
+            }
+        }
+        initCamera();
+
+        // 2. 背景切换逻辑
+        function changeBg(theme) {
+            const body = document.body;
+            switch(theme) {
+                case 'mickey':
+                    body.style.background = "radial-gradient(circle, #ffffff 20%, #ffcccc 100%)";
+                    break;
+                case 'frozen':
+                    body.style.background = "linear-gradient(to top, #a1c4fd 0%, #c2e9fb 100%)";
+                    break;
+                case 'rapunzel':
+                    body.style.background = "linear-gradient(120deg, #fccb90 0%, #d57eeb 100%)";
+                    break;
+                case 'pooh':
+                    body.style.background = "repeating-linear-gradient(45deg, #fff9c4, #fff9c4 10px, #fff59d 10px, #fff59d 20px)";
+                    break;
+            }
+        }
+        // 默认背景
+        changeBg('mickey');
+
+        // 3. 拍照逻辑
+        shutterBtn.addEventListener('click', takePhoto);
+
+        function takePhoto() {
+            // 播放闪光效果
+            flashOverlay.style.opacity = 1;
+            setTimeout(() => { flashOverlay.style.opacity = 0; }, 100);
+
+            // 设置 Canvas 尺寸与视频一致
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            
+            // 绘制当前帧 (注意镜像翻转)
+            const ctx = canvas.getContext('2d');
+            ctx.translate(canvas.width, 0);
+            ctx.scale(-1, 1);
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            // 生成图片数据
+            const imgData = canvas.toDataURL('image/png');
+
+            // 创建拍立得 DOM 元素
+            createPolaroid(imgData);
+        }
+
+        function createPolaroid(src) {
+            const polaroid = document.createElement('div');
+            polaroid.className = 'polaroid';
+            
+            const img = document.createElement('img');
+            img.src = src;
+            img.draggable = false; // 防止拖动内部图片
+            polaroid.appendChild(img);
+
+            // 计算初始位置：位于相机背后，也就是屏幕左下角
+            // 我们把它直接加到 body (photoWall) 上，并绝对定位到相机位置
+            const cameraRect = document.querySelector('.camera-container').getBoundingClientRect();
+            
+            // 初始位置设定在相机中间，准备向上吐出
+            // 让它位于相机图层之下 (z-index通过CSS控制)
+            // 为了让吐出效果真实，我们先把它放在相机容器的位置
+            polaroid.style.left = (cameraRect.left + 50) + 'px'; 
+            polaroid.style.top = (cameraRect.top + 20) + 'px';
+            
+            photoWall.appendChild(polaroid);
+
+            // 动画：慢慢向上移动（模拟吐纸）
+            // 使用 Web Animation API 或者简单的 requestAnimationFrame/Transitions
+            // 这里我们手动改变 top 值来模拟吐出
+            
+            // 强制重绘
+            polaroid.offsetWidth;
+
+            // 1. 吐纸动画 (CSS Transition)
+            polaroid.style.transition = 'top 2s ease-out';
+            polaroid.style.top = (cameraRect.top - 180) + 'px'; // 向上弹出
+
+            // 2. 显影动画
+            // 设置一个延时，让照片开始显影
+            setTimeout(() => {
+                polaroid.classList.add('developed');
+            }, 500);
+
+            // 3. 吐纸完成后，允许拖拽并稍微旋转增加自然感
+            setTimeout(() => {
+                polaroid.style.transition = 'none'; // 移除动画过渡，以便拖拽
+                polaroid.style.zIndex = 10; // 提到最前
+                polaroid.style.transform = `rotate(${Math.random() * 10 - 5}deg)`; // 随机微小旋转
+                
+                enableDrag(polaroid);
+            }, 2000);
+        }
+
+        // 4. 拖拽逻辑
+        function enableDrag(element) {
+            let isDragging = false;
+            let startX, startY, initialLeft, initialTop;
+
+            element.addEventListener('mousedown', (e) => {
+                isDragging = true;
+                startX = e.clientX;
+                startY = e.clientY;
+                
+                // 获取当前的 left/top 值 (去除 px)
+                const rect = element.getBoundingClientRect();
+                initialLeft = rect.left;
+                initialTop = rect.top;
+
+                element.style.zIndex = 100; // 拖拽时置顶
+                element.style.cursor = 'grabbing';
+                
+                // 将 left/top 转换为绝对定位的数值，防止基于 flow 的跳变
+                element.style.left = initialLeft + 'px';
+                element.style.top = initialTop + 'px';
+                element.style.bottom = 'auto'; // 清除可能存在的 bottom 定位
+            });
+
+            window.addEventListener('mousemove', (e) => {
+                if (!isDragging) return;
+                e.preventDefault();
+                const dx = e.clientX - startX;
+                const dy = e.clientY - startY;
+                element.style.left = (initialLeft + dx) + 'px';
+                element.style.top = (initialTop + dy) + 'px';
+            });
+
+            window.addEventListener('mouseup', () => {
+                if (isDragging) {
+                    isDragging = false;
+                    element.style.cursor = 'grab';
+                    element.style.zIndex = 5 + Math.floor(Math.random() * 10); // 随机层级
+                }
+            });
+        }
+    </script>
+</body>
+</html>
